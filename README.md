@@ -4,4 +4,4 @@
 
 公開網址：https://dashin-team.github.io/gongzhen-calc/
 
-頁面內容以 StatiCrypt 加密，需輸入密碼後才會在瀏覽器解密。儲存庫只放加密後的 `index.html`，不含未加密原始碼、費率表或佣金資料。
+保單清單存在使用者自己的瀏覽器，不會上傳。
