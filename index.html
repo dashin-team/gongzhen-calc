@@ -42,7 +42,7 @@ input.num { text-align: center; }
 .case-row { border-top: 1px solid var(--line); padding: 12px 0; }
 .case-nums { margin: 6px 0; font-weight: 800; }
 .case-actions, .case-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-.case-tools { grid-template-columns: 1fr 1fr 1fr; }
+.case-tools { grid-template-columns: 1fr 1fr; }
 .case-actions .edit { color: var(--brand); border-color: #b7d7cc; }
 .filebtn { display: flex; align-items: center; justify-content: center; min-height: 52px; border-radius: 12px; border: 1px solid #cfc6b4; background: white; font-weight: 700; }
 .filebtn input { display: none; }
@@ -776,32 +776,215 @@ function identityHtml() {
 
 function persistCases() {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({
       cases: state.cases,
       nextCaseId: state.nextCaseId,
+      editingId: state.editingId,
+      age: state.age,
+      gender: state.gender,
+      occ: state.occ,
+      repurchase: !!state.repurchase,
+      lines: state.lines,
+      fx: state.fx,
+      nextKey: state.nextKey,
       curRes: state.curRes,
       curC: state.curC,
       curGroup: state.curGroup,
       targetBonus: state.targetBonus,
       newbie: !!state.newbie,
+      caseName: state.caseName,
+      caseDate: state.caseDate,
+      nonStratFyc: state.nonStratFyc,
     }));
   } catch (e) {}
 }
 
-function loadCases() {
+function wipeOldLocalData() {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    localStorage.removeItem(STORE_KEY);
+    localStorage.removeItem("staticrypt_passphrase");
+    localStorage.removeItem("staticrypt_expiration");
+  } catch (e) {}
+}
+
+function loadCases() {
+  wipeOldLocalData();
+  try {
+    const raw = sessionStorage.getItem(STORE_KEY);
     if (!raw) return;
     const data = JSON.parse(raw);
     if (!data || !Array.isArray(data.cases)) return;
     state.cases = data.cases;
     state.nextCaseId = data.nextCaseId || (data.cases.length + 1);
+    if (data.editingId != null) state.editingId = data.editingId;
+    if (data.age != null) state.age = data.age;
+    if (data.gender) state.gender = data.gender;
+    if (data.occ) state.occ = data.occ;
+    if (typeof data.repurchase === "boolean") state.repurchase = data.repurchase;
+    if (Array.isArray(data.lines) && data.lines.length) state.lines = data.lines;
+    if (data.fx != null) state.fx = data.fx;
+    if (data.nextKey) state.nextKey = data.nextKey;
     if (data.curRes != null) state.curRes = data.curRes;
     if (data.curC != null) state.curC = data.curC;
     if (data.curGroup != null) state.curGroup = data.curGroup;
     if (data.targetBonus) state.targetBonus = data.targetBonus;
     if (typeof data.newbie === "boolean") state.newbie = data.newbie;
+    if (data.caseName != null) state.caseName = data.caseName;
+    if (data.caseDate != null) state.caseDate = data.caseDate;
+    if (data.nonStratFyc != null) state.nonStratFyc = data.nonStratFyc;
   } catch (e) {}
+}
+
+function wrapCanvasText(ctx, text, maxWidth) {
+  const chars = Array.from(String(text || ""));
+  const lines = [];
+  let line = "";
+  chars.forEach(function (ch) {
+    const next = line + ch;
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line);
+      line = ch;
+    } else {
+      line = next;
+    }
+  });
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
+}
+
+function buildCaseImageCanvas() {
+  const scale = 2;
+  const width = 720;
+  const pad = 36;
+  const contentW = width - pad * 2;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.font = "16px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+
+  const blocks = [];
+  state.cases.forEach(function (cs, i) {
+    const r = caseResult(cs);
+    const title = cs.name ? cs.name : ("案件 " + (i + 1));
+    const meta = (cs.date ? cs.date + "｜" : "") + cs.age + "歲 " + (cs.gender === "F" ? "女" : "男") + " 第" + cs.occ + "類" + (cs.repurchase ? " 回購" : "");
+    blocks.push({
+      title: title,
+      meta: meta,
+      products: wrapCanvasText(ctx, productsSummary(cs), contentW),
+      nums: "保費 " + fmt(r.premium) + "｜FYC " + dec(r.fyc) + "｜共振值 " + dec(r.res),
+    });
+  });
+
+  const list = listTotals();
+  const acc = effectiveAccumulated();
+  const bonus = bonusFor(acc.res);
+  const next = nextTierValue(acc.res);
+  const tierLine = "目前級距 " + (bonus ? fmt(bonus) + " 元" : "未達門檻") +
+    (next === null ? "｜已達上限" : "｜離下一級還差共振值 " + fmt(next - acc.res));
+
+  let height = pad + 42 + 28 + 16;
+  blocks.forEach(function (b) { height += 28 + 24 + b.products.length * 22 + 28 + 18; });
+  height += 28 + 32 + 28 + pad;
+
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#1c2430";
+  ctx.textBaseline = "top";
+
+  let y = pad;
+  ctx.font = "700 28px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+  ctx.fillText("我的保單清單", pad, y);
+  y += 40;
+  ctx.font = "16px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+  ctx.fillStyle = "#5b6573";
+  ctx.fillText(taipeiToday(), pad, y);
+  y += 28;
+
+  blocks.forEach(function (b) {
+    ctx.strokeStyle = "#e4dccb";
+    ctx.beginPath();
+    ctx.moveTo(pad, y);
+    ctx.lineTo(width - pad, y);
+    ctx.stroke();
+    y += 14;
+    ctx.fillStyle = "#1c2430";
+    ctx.font = "700 22px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(b.title, pad, y);
+    y += 30;
+    ctx.fillStyle = "#5b6573";
+    ctx.font = "16px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(b.meta, pad, y);
+    y += 24;
+    b.products.forEach(function (line) {
+      ctx.fillText(line, pad, y);
+      y += 22;
+    });
+    ctx.fillStyle = "#1c2430";
+    ctx.font = "700 18px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+    ctx.fillText(b.nums, pad, y);
+    y += 32;
+  });
+
+  ctx.strokeStyle = "#e4dccb";
+  ctx.beginPath();
+  ctx.moveTo(pad, y);
+  ctx.lineTo(width - pad, y);
+  ctx.stroke();
+  y += 16;
+  ctx.fillStyle = "#1c2430";
+  ctx.font = "700 18px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+  ctx.fillText("清單件數 " + list.count + "｜個C " + dec(list.fyc) + "｜共振值 " + dec(list.res), pad, y);
+  y += 28;
+  ctx.font = "16px 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif";
+  ctx.fillStyle = "#5b6573";
+  ctx.fillText(tierLine, pad, y);
+  return canvas;
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+}
+
+async function exportCaseImage() {
+  const hint = document.getElementById("export-hint");
+  if (!state.cases.length) {
+    if (hint) hint.textContent = "清單是空的，請先加入案件再匯出。";
+    return;
+  }
+  const canvas = buildCaseImageCanvas();
+  const blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
+  if (!blob) {
+    if (hint) hint.textContent = "圖片產生失敗，請再試一次。";
+    return;
+  }
+  const filename = "我的保單清單-" + taipeiToday() + ".png";
+  const file = new File([blob], filename, { type: "image/png" });
+  if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: "我的保單清單" });
+      if (hint) hint.textContent = "";
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+  }
+  try {
+    downloadBlob(blob, filename);
+    if (hint) hint.textContent = "已下載圖片。若沒有出現檔案，請改用分享或長按儲存。";
+  } catch (e) {
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank");
+    if (hint) hint.textContent = "長按圖片儲存";
+  }
 }
 
 function currentCasePayload() {
@@ -847,12 +1030,12 @@ function caseListHtml() {
     "</article>";
   }).join("");
   return '<section class="card"><h2>我的保單清單</h2>' +
-    '<p class="hint">資料只存在這台裝置的瀏覽器，不會上傳。換手機或清除瀏覽器資料後會消失，請用匯出備份。</p>' +
+    '<p class="hint">資料不會保存，關閉網站後就會清空，需要的話請先按匯出存成圖片。</p>' +
     '<div class="case-tools">' +
       '<button type="button" class="primary" id="export-cases">匯出</button>' +
-      '<label class="filebtn">匯入<input id="import-cases" type="file" accept="application/json,.json"></label>' +
       '<button type="button" class="ghost" id="clear-cases">清空清單</button>' +
     "</div>" +
+    '<p class="hint" id="export-hint"></p>' +
     (state.cases.length ? rows : '<p class="hint">尚未加入案件。在下方試算後按「加入清單」。</p>') +
     '<div class="totals" id="list-totals">' +
       "<div><span>清單件數</span><strong>" + list.count + "</strong></div>" +
@@ -1334,9 +1517,9 @@ function applyStep(el, delta) {
 function bind() {
   document.querySelectorAll("input.num").forEach(bindNumeric);
   const caseName = document.getElementById("caseName");
-  if (caseName) caseName.addEventListener("input", function (e) { state.caseName = e.target.value; });
+  if (caseName) caseName.addEventListener("input", function (e) { state.caseName = e.target.value; persistCases(); });
   const caseDate = document.getElementById("caseDate");
-  if (caseDate) caseDate.addEventListener("change", function (e) { state.caseDate = e.target.value; });
+  if (caseDate) caseDate.addEventListener("change", function (e) { state.caseDate = e.target.value; persistCases(); });
   const saveCase = document.getElementById("save-case");
   if (saveCase) saveCase.addEventListener("click", function () {
     const payload = currentCasePayload();
@@ -1381,36 +1564,7 @@ function bind() {
     });
   });
   const exportBtn = document.getElementById("export-cases");
-  if (exportBtn) exportBtn.addEventListener("click", function () {
-    const blob = new Blob([JSON.stringify({ cases: state.cases, nextCaseId: state.nextCaseId }, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "gongzhen-cases.json";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  });
-  const importInput = document.getElementById("import-cases");
-  if (importInput) importInput.addEventListener("change", function () {
-    const file = importInput.files && importInput.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = function () {
-      try {
-        const data = JSON.parse(String(reader.result || ""));
-        const cases = Array.isArray(data) ? data : data.cases;
-        if (!Array.isArray(cases)) throw new Error("bad");
-        if (state.cases.length && !window.confirm("匯入會取代目前清單，確定嗎？")) return;
-        state.cases = cases;
-        state.nextCaseId = (data && data.nextCaseId) || (cases.reduce(function (m, c) { return Math.max(m, Number(c.id) || 0); }, 0) + 1);
-        state.editingId = null;
-        persistCases();
-        render();
-      } catch (e) {
-        window.alert("匯入失敗，請確認是本頁匯出的 JSON。");
-      }
-    };
-    reader.readAsText(file);
-  });
+  if (exportBtn) exportBtn.addEventListener("click", function () { exportCaseImage(); });
   const clearBtn = document.getElementById("clear-cases");
   if (clearBtn) clearBtn.addEventListener("click", function () {
     if (!state.cases.length) return;
@@ -1520,10 +1674,6 @@ function bind() {
   });
 }
 
-try {
-  localStorage.removeItem("staticrypt_passphrase");
-  localStorage.removeItem("staticrypt_expiration");
-} catch (e) {}
 loadCases();
 render();
 
