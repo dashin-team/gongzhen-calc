@@ -53,6 +53,8 @@ input.num { text-align: center; }
 .seg6 { grid-template-columns: 1fr 1fr 1fr; }
 .seg button { font-size: 18px; font-weight: 700; }
 .primary { width: 100%; margin-top: 12px; font-weight: 700; font-size: 18px; }
+#save-case { background: #D32F2F; color: #fff; border-color: #D32F2F; font-weight: 800; min-height: 56px; }
+#save-case:hover, #save-case:active { background: #B71C1C; border-color: #B71C1C; }
 .ghost { background: transparent; color: var(--danger); border-color: #efc2be; }
 .preset { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 4px; }
 .preset strong { font-size: 17px; }
@@ -948,10 +950,74 @@ function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   a.href = url;
   a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  return true;
+}
+
+function canvasToPngBlob(canvas) {
+  const dataUrl = canvas.toDataURL("image/png");
+  if (!dataUrl || dataUrl.indexOf("data:image/png") !== 0) return null;
+  const comma = dataUrl.indexOf(",");
+  const binary = atob(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: "image/png" });
+}
+
+function isPhoneOrTablet() {
+  const ua = navigator.userAgent || "";
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+  if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return true;
+  try {
+    if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches && window.matchMedia("(hover: none)").matches) return true;
+  } catch (e) {}
+  return false;
+}
+
+function downloadSupported() {
+  const a = document.createElement("a");
+  return typeof a.download === "string";
+}
+
+function openImageForSave(blob) {
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, "_blank");
+  if (!win) {
+    const hint = document.getElementById("export-hint");
+    if (hint) hint.innerHTML = '長按圖片儲存<br><img alt="我的保單清單" src="' + url + '" style="width:100%;margin-top:8px;border:1px solid #e4dccb">';
+  }
+  setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+}
+
+let preparedExport = null;
+
+function prepareCaseImage() {
+  if (!state.cases.length) {
+    preparedExport = null;
+    return null;
+  }
+  try {
+    const canvas = buildCaseImageCanvas();
+    const blob = canvasToPngBlob(canvas);
+    if (!blob) {
+      preparedExport = null;
+      return null;
+    }
+    preparedExport = {
+      blob: blob,
+      filename: "我的保單清單-" + taipeiToday() + ".png",
+      stamp: JSON.stringify(state.cases) + "|" + state.newbie + "|" + taipeiToday(),
+    };
+    return preparedExport;
+  } catch (e) {
+    preparedExport = null;
+    return null;
+  }
 }
 
 async function exportCaseImage() {
@@ -960,31 +1026,37 @@ async function exportCaseImage() {
     if (hint) hint.textContent = "清單是空的，請先加入案件再匯出。";
     return;
   }
-  const canvas = buildCaseImageCanvas();
-  const blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/png"); });
-  if (!blob) {
+  const stamp = JSON.stringify(state.cases) + "|" + state.newbie + "|" + taipeiToday();
+  const ready = preparedExport && preparedExport.stamp === stamp ? preparedExport : prepareCaseImage();
+  if (!ready || !ready.blob) {
     if (hint) hint.textContent = "圖片產生失敗，請再試一次。";
     return;
   }
-  const filename = "我的保單清單-" + taipeiToday() + ".png";
-  const file = new File([blob], filename, { type: "image/png" });
-  if (navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
+  const blob = ready.blob;
+  const filename = ready.filename;
+
+  if (isPhoneOrTablet() && navigator.share) {
     try {
-      await navigator.share({ files: [file], title: "我的保單清單" });
-      if (hint) hint.textContent = "";
-      return;
+      const file = new File([blob], filename, { type: "image/png" });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "我的保單清單" });
+        if (hint) hint.textContent = "";
+        return;
+      }
     } catch (e) {
-      if (e && e.name === "AbortError") return;
+      // Any share failure, including cancel, falls through to download.
     }
   }
-  try {
-    downloadBlob(blob, filename);
-    if (hint) hint.textContent = "已下載圖片。若沒有出現檔案，請改用分享或長按儲存。";
-  } catch (e) {
-    const url = URL.createObjectURL(blob);
-    window.open(url, "_blank");
-    if (hint) hint.textContent = "長按圖片儲存";
+
+  if (downloadSupported()) {
+    try {
+      downloadBlob(blob, filename);
+      if (hint) hint.textContent = "已開始下載圖片。";
+      return;
+    } catch (e) {}
   }
+  openImageForSave(blob);
+  if (hint && !hint.querySelector("img")) hint.textContent = "長按圖片儲存";
 }
 
 function currentCasePayload() {
@@ -1253,7 +1325,6 @@ function targetHtml(r) {
     pace =
       '<div class="biggrid">' +
         '<div><span>剩餘天數</span><strong>' + daysLeft + "</strong></div>" +
-        '<div><span>剩餘週數</span><strong>' + dec(weeks) + "</strong></div>" +
         '<div><span>剩餘月數</span><strong>' + dec(months) + "</strong></div>" +
       "</div>" +
       '<div class="biggrid">' +
@@ -1395,6 +1466,7 @@ function paintLive() {
   const scenario = document.getElementById("scenario-box");
   if (scenario) scenario.innerHTML = scenarioHtml("目前", r.baseRes, r.baseC) + scenarioHtml("加上本次試算後", r.afterRes, r.afterC);
   persistCases();
+  prepareCaseImage();
   const target = document.getElementById("target-box");
   if (target) {
     target.innerHTML = targetHtml(r);
