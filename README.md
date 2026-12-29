@@ -1,6 +1,6 @@
 # 共振計畫 策略商品試算
 
-富邦人壽 116 年第一季「共振計畫」策略商品試算頁（GitHub Pages）。
+116 年第一季「共振計畫」策略商品試算頁（GitHub Pages）。
 
 公開網址：https://dashin-team.github.io/gongzhen-calc/
 
